@@ -68,10 +68,24 @@ def main():
         if is_success_shutdown():
             return
 
-    # Open workfile, the application should've been launched with the matching
-    # context for that workfile
-    print(f"Opening workfile: {filepath}")
-    host.open_file(filepath)
+    # Open workfile unless it is already the active file. Harmony can already
+    # receive the workfile path at launch, so reopening would restart the host.
+    current_workfile = host.get_current_workfile()
+    should_open_workfile = True
+    if current_workfile:
+        try:
+            should_open_workfile = (
+                os.path.normpath(current_workfile)
+                != os.path.normpath(filepath)
+            )
+        except Exception:
+            should_open_workfile = current_workfile != filepath
+
+    if should_open_workfile:
+        print(f"Opening workfile: {filepath}")
+        host.open_file(filepath)
+    else:
+        print(f"Workfile already open: {filepath}")
 
     # Re-verify connection after file open (heavy operation)
     if helper:
@@ -135,6 +149,7 @@ def publish():
             create_context.creator_discover_result,
             create_context.convertor_discover_result,
             create_context.publish_discover_result,
+            [],
         )
     else:
         # Legacy publisher host
@@ -160,10 +175,12 @@ def publish():
     if helper:
         helper.await_connection(required_consecutive=5, stabilization_delay=2.0)
 
+    plugin_count = len(pyblish_plugins) if pyblish_plugins else 0
     for result in pyblish.util.publish_iter(
             context=pyblish_context,
             plugins=pyblish_plugins
     ):
+        plugin_name = getattr(result.get("plugin"), "__name__", None)
         # Print progress for the Deadline Ayon Plug-in to set the jobs
         # progress.
         if "progress" in result:
@@ -171,10 +188,10 @@ def publish():
 
         plugin = result.get("plugin")
         if plugin:
-            for record in result["records"]:
+            for record in (result.get("records") or []):
                 print("{}: {}".format(plugin.label, record.msg))
         else:
-            for record in result["records"]:
+            for record in (result.get("records") or []):
                 print(record.msg)
 
         if report_maker and plugin:
@@ -192,6 +209,12 @@ def publish():
                 plugin and
                 ValidatorOrder <= plugin.order < ValidatorOrder + 1.0
             )
+            # TODO: For new style publisher we only want to DIRECTLY stop
+            #  on any error if it's not a Validation error, otherwise we'd want
+            #  to report all validation errors
+            error_message = error_format.format(**result)
+            print(error_message)
+            # return False
 
             if is_validator:
                 # Collect validation error, continue to run remaining validators

@@ -92,6 +92,28 @@ def run_script(
         env["AYON_PHOTOSHOP_WORKFILES_ON_LAUNCH"] = "0"
         # No app_args needed - Photoshop prelaunch hook handles launch_script.py
 
+    # Harmony
+    elif host_name == "harmony":
+        # Get implementation envs from the addon (standard AYON way)
+        manager = AddonsManager()
+        harmony_addon = manager.get("harmony")
+        if harmony_addon:
+            harmony_addon.add_implementation_envs(env, app)
+
+        script_paths = [script_path] if isinstance(script_path, str) else script_path
+        env["LAUNCH_SCRIPTS_SCRIPT_PATHS"] = os.pathsep.join(script_paths)
+        # Suppress workfiles dialog; scripts run on application.launched and open the file
+        env["AYON_HARMONY_WORKFILES_ON_LAUNCH"] = "0"
+
+        # For the publish flow we already know the target workfile zip via
+        # PUBLISH_WORKFILE. Passing it to Harmony at launch ensures
+        # ProcessContext.workfile_path is set and the workfiles UI does not
+        # block the automation.
+        publish_workfile = env.get("PUBLISH_WORKFILE")
+        if publish_workfile:
+            data["workfile_path"] = publish_workfile
+        # No app_args needed - Harmony prelaunch hook handles launch_script.py
+
     # Blender
     elif host_name == "blender":
         if headless:

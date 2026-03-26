@@ -4,6 +4,7 @@ import sys
 import runpy
 
 from ayon_core.addon import click_wrap, AYONAddon, IPluginPaths
+from ayon_core.lib.events import emit_event
 from ayon_core.lib.events import register_event_callback
 
 from .host_helpers import get_connection_helper
@@ -53,6 +54,7 @@ class LaunchScriptsAddon(AYONAddon, IPluginPaths):
 
     def _execute_scripts(self, host, script_paths):
         script_error = None
+        shutdown_error = None
         try:
             for script_path in script_paths:
                 runpy.run_path(script_path, run_name="__main__")
@@ -61,11 +63,29 @@ class LaunchScriptsAddon(AYONAddon, IPluginPaths):
 
         helper = get_connection_helper(host)
         if helper:
-            helper.close_application()
-            helper.force_exit()
+            try:
+                helper.close_application()
+            except Exception as exc:
+                shutdown_error = exc
+
+            try:
+                helper.force_exit()
+            except Exception as exc:
+                if shutdown_error is None:
+                    shutdown_error = exc
+        else:
+            # Fallback: ask host bootstrapper to quit if no helper is available.
+            try:
+                emit_event("application.close")
+            except Exception as exc:
+                shutdown_error = exc
 
         if script_error:
             sys.exit(1)
+        if shutdown_error:
+            raise RuntimeError(
+                f"Failed to close host process cleanly: {shutdown_error}"
+            )
 
 
 @click_wrap.group(LaunchScriptsAddon.name,

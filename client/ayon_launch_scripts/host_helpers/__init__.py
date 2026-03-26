@@ -53,3 +53,4 @@ def get_connection_helper(host):
 
 # Import helper modules to register implementations.
 from . import photoshop  # noqa: E402,F401
+from . import harmony  # noqa: E402,F401
