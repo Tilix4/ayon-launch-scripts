@@ -16,7 +16,6 @@ from ayon_core.tools.publisher.models.publish import PublishReportMaker
 from ayon_launch_scripts.host_helpers import get_connection_helper
 from ayon_launch_scripts.lib import is_success_shutdown
 
-
 def run_path(path):
     """Run Python script by filepath with current globals"""
     result = runpy.run_path(path,
@@ -36,8 +35,16 @@ def main():
     if helper:
         helper.await_connection()
 
-    # Get required inputs
-    filepath = os.environ["PUBLISH_WORKFILE"]
+    filepath = (
+        os.environ.get("PUBLISH_WORKFILE")
+        or os.environ.get("AYON_LAST_WORKFILE")
+    )
+    if not filepath:
+        raise RuntimeError(
+            "Missing publish workfile path in environment. "
+            "Use --filepath or ensure start_last_workfile hooks resolved "
+            "AYON_LAST_WORKFILE."
+        )
 
     # Get optional inputs
     pre_workfile_scripts = [
@@ -102,13 +109,13 @@ def main():
         helper.stabilize_after_operation("pre_publish_scripts")
 
     # Trigger publish, catch errors
-    success = publish()
+    success, detail = publish()
 
     # Skip post-publish scripts and quit on failure
     if not success:
         sys.stdout.flush()
         sys.stderr.flush()
-        raise RuntimeError("Errors occurred during publishing.")
+        raise RuntimeError(f"Errors occurred during publishing: {detail or 'Unknown publish failure.'}")
 
     for script in post_publish_scripts:
         print(f"Running post-publish script: {script}")
@@ -122,13 +129,13 @@ def main():
 
 
 
-def publish():
-    """Trigger headless publish in host
+def publish() -> tuple:
+    """Trigger headless publish in host.
 
     Returns:
-        bool: Whether publish finished successfully without errors
+        tuple[bool, str]: ``(success, failure_reason)``. ``failure_reason`` is
+        an empty string when publish succeeds.
     """
-    # Perform headless publish
     error_format = "Failed {plugin.__name__}: {error} -- {error.traceback}"
 
     host = registered_host()
@@ -224,7 +231,7 @@ def publish():
                 error_message = error_format.format(**result)
                 print(error_message)
                 _save_report(pyblish_context, report_maker, success=False)
-                return False
+                return False, error_message
 
     # After all plugins: check if we had validation errors
     if validation_errors:
@@ -234,12 +241,13 @@ def publish():
         for idx, result in enumerate(validation_errors, 1):
             error_message = error_format.format(**result)
             print(f"  [{idx}] {error_message}")
+        failure_reason = error_format.format(**validation_errors[0])
         print("=" * 80)
         _save_report(pyblish_context, report_maker, success=False)
-        return False
+        return False, failure_reason
 
     _save_report(pyblish_context, report_maker, success=True)
-    return True
+    return True, ""
 
 
 def _save_report(pyblish_context, report_maker, success: bool):

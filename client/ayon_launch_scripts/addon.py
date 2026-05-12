@@ -2,17 +2,26 @@
 import os
 import sys
 import runpy
+import traceback
 
+import ayon_api
 from ayon_core.addon import click_wrap, AYONAddon, IPluginPaths
+from ayon_core.addon import AddonsManager
 from ayon_core.lib.events import emit_event
 from ayon_core.lib.events import register_event_callback
+from ayon_core.pipeline import Anatomy
 
 from .host_helpers import get_connection_helper
-from .lib import find_app_variant, print_stdout_until_timeout
+from .lib import (
+    find_app_variant,
+    print_stdout_until_timeout,
+    get_last_workfile_for_task,
+)
 from .run_script import (
     run_script as _run_script
 )
 from .version import __version__
+
 
 class LaunchScriptsAddon(AYONAddon, IPluginPaths):
     label = "Publish Workfile"
@@ -60,6 +69,7 @@ class LaunchScriptsAddon(AYONAddon, IPluginPaths):
                 runpy.run_path(script_path, run_name="__main__")
         except Exception as exc:
             script_error = exc
+            print(traceback.format_exc())
 
         helper = get_connection_helper(host)
         if helper:
@@ -81,7 +91,7 @@ class LaunchScriptsAddon(AYONAddon, IPluginPaths):
                 shutdown_error = exc
 
         if script_error:
-            sys.exit(1)
+            os._exit(1)
         if shutdown_error:
             raise RuntimeError(
                 f"Failed to close host process cleanly: {shutdown_error}"
@@ -159,8 +169,8 @@ def run_script(project_name,
                    envvar="AYON_TASK_NAME",
                    help="Task name")
 @click_wrap.option("-path", "--filepath",
-                   required=True,
-                   help="Absolute filepath to workfile to publish")
+                   required=False,
+                   help="Optional absolute filepath override to workfile")
 @click_wrap.option("-app", "--app_name",
                    envvar="AYON_APP_NAME",
                    required=True,
@@ -185,7 +195,7 @@ def run_script(project_name,
 def publish(project_name,
             folder_path,
             task_name,
-            filepath,
+            filepath=None,
             app_name=None,
             pre_workfile_script=None,
             pre_publish_script=None,
@@ -202,19 +212,98 @@ def publish(project_name,
     # is to just open in the host instead and allow the script itself to open
     # a file.
 
-    print(f"Using context {project_name} > {folder_path} > {task_name}")
-    print(f"Publishing workfile: {filepath}")
+    normalized_folder_path = folder_path.rstrip("/") or "/"
+    print(
+        f"Using context {project_name} > {normalized_folder_path} > {task_name}"
+    )
+    app_name = find_app_variant(app_name)
+    host_name = app_name.split("/", 1)[0]
 
-    if not os.path.exists(filepath):
-        raise RuntimeError(f"Filepath does not exist: {filepath}")
+    resolved_filepath = filepath
+    resolution_mode = "override"
+    if resolved_filepath:
+        if not os.path.exists(resolved_filepath):
+            raise RuntimeError(f"Filepath does not exist: {resolved_filepath}")
+    else:
+        extensions = None
+        host_addon = AddonsManager().get_host_addon(host_name)
+        if host_addon:
+            extensions = host_addon.get_workfile_extensions()
+        resolved_filepath, _version = get_last_workfile_for_task(
+            project_name=project_name,
+            folder_path=normalized_folder_path,
+            task_name=task_name,
+            host_name=host_name,
+            extensions=extensions,
+        )
+        if resolved_filepath:
+            resolution_mode = "resolved last local workfile"
+        else:
+            best_api_candidate = None
+            try:
+                folder_entity = ayon_api.get_folder_by_path(
+                    project_name,
+                    normalized_folder_path,
+                    fields={"id", "path"},
+                )
+                if folder_entity:
+                    task_entity = ayon_api.get_task_by_name(
+                        project_name,
+                        folder_entity["id"],
+                        task_name,
+                        fields={"id", "name"},
+                    )
+                    if task_entity:
+                        anatomy = Anatomy(project_name)
+                        workfile_entities = list(ayon_api.get_workfiles_info(
+                            project_name,
+                            task_ids={task_entity["id"]},
+                            fields={"id", "path", "data"},
+                        ))
+                        workfile_entities = sorted(
+                            workfile_entities,
+                            key=lambda item: (
+                                (item.get("data") or {}).get("version") or 0
+                            ),
+                            reverse=True
+                        )
+                        for item in workfile_entities:
+                            rootless_path = item.get("path")
+                            path = None
+                            exists = False
+                            if rootless_path:
+                                try:
+                                    path = anatomy.fill_root(rootless_path)
+                                    exists = os.path.exists(path)
+                                except Exception:
+                                    path = None
+                            if best_api_candidate is None and exists:
+                                best_api_candidate = path
+            except Exception:
+                pass
+            if best_api_candidate:
+                resolved_filepath = best_api_candidate
+                resolution_mode = "resolved from ayon workfile entities"
+            else:
+                resolved_filepath = None
+                resolution_mode = "launcher hook resolution"
+
+        if resolved_filepath and not os.path.exists(resolved_filepath):
+            raise RuntimeError(
+                "Resolved workfile path does not exist on disk: "
+                f"{resolved_filepath}"
+            )
+
+    print(f"Publishing workfile ({resolution_mode}): {resolved_filepath}")
 
     # Pass specific arguments to the publish script using environment variables
     env = os.environ.copy()
     # Set AYON context environment variables
     env["AYON_PROJECT_NAME"] = project_name
-    env["AYON_FOLDER_PATH"] = folder_path
+    env["AYON_FOLDER_PATH"] = normalized_folder_path
     env["AYON_TASK_NAME"] = task_name
-    env["PUBLISH_WORKFILE"] = filepath
+    if resolved_filepath:
+        env["PUBLISH_WORKFILE"] = resolved_filepath
 
     # Process scripts input arguments
     for key, scripts in {
@@ -247,13 +336,13 @@ def publish(project_name,
                                "scripts",
                                "publish_script.py")
 
-    app_name = find_app_variant(app_name)
     launched_app = _run_script(
         project_name=project_name,
         folder_path=folder_path,
         task_name=task_name,
         app_name=app_name,
         script_path=script_path,
+        start_last_workfile=filepath is None,
         env=env
     )
 
