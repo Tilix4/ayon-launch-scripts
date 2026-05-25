@@ -90,12 +90,10 @@ class LaunchScriptsAddon(AYONAddon, IPluginPaths):
             except Exception as exc:
                 shutdown_error = exc
 
-        if script_error:
-            os._exit(1)
-        if shutdown_error:
-            raise RuntimeError(
-                f"Failed to close host process cleanly: {shutdown_error}"
-            )
+        exit_code = 1 if (script_error or shutdown_error) else 0
+        sys.stdout.flush()
+        sys.stderr.flush()
+        os._exit(exit_code)
 
 
 @click_wrap.group(LaunchScriptsAddon.name,
