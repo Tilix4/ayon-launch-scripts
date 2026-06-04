@@ -190,6 +190,14 @@ def run_script(project_name,
                    help=(
                     "Path to save publish report JSON. "
                     "Directory: organized under 'success/' or 'failed/'."))
+@click_wrap.option(
+    "--start-last-workfile",
+    is_flag=True,
+    help=(
+        "Whether the launcher should open the task's last workfile via "
+        "standard startup flow. Obliterted if a filepath is provided."
+    ),
+)
 def publish(project_name,
             folder_path,
             task_name,
@@ -200,7 +208,8 @@ def publish(project_name,
             post_publish_script=None,
             comment=None,
             timeout=None,
-            report_path=None):
+            report_path=None,
+            start_last_workfile=False):
     """Publish a workfile standalone for a host."""
 
     # The entry point should be a script that opens the workfile since the
@@ -340,7 +349,9 @@ def publish(project_name,
         task_name=task_name,
         app_name=app_name,
         script_path=script_path,
-        start_last_workfile=filepath is None,
+        start_last_workfile=(
+            filepath is None and start_last_workfile
+        ),
         env=env
     )
 
