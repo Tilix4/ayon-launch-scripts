@@ -63,7 +63,8 @@ def run_script(
         project_name,
         folder_path,
         task_name,
-        app_name
+        app_name,
+        start_last_workfile=start_last_workfile,
     )
 
     if env is None:
