@@ -104,6 +104,7 @@ def run_script(
         env["LAUNCH_SCRIPTS_SCRIPT_PATHS"] = os.pathsep.join(script_paths)
         # Suppress workfiles dialog; scripts run on application.launched and open the file
         env["AYON_HARMONY_WORKFILES_ON_LAUNCH"] = "0"
+        env["AYON_HEADLESS_MODE"] = "1"
 
         # For the publish flow we already know the target workfile zip via
         # PUBLISH_WORKFILE. Passing it to Harmony at launch ensures
