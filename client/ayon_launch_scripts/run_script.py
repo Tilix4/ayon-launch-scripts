@@ -198,6 +198,12 @@ def run_script(
         app, executable, **data
     )
 
+    # Disable AYON's redirect-to-tempfile so stdout flows through the PIPE
+    # we configure below. Without this, _execute_with_stdout() on macOS/Windows
+    # overwrites our kwargs with a temp file handle, making popen.stdout None
+    # and losing all subprocess output (error tracebacks included).
+    context.redirect_output = False
+
     # TODO: Do not hardcode this - we might not always want to capture output
     #  and especially not stderr -> stdout. For now this is used to capture
     #  the output from the subprocess and log the output accordingly

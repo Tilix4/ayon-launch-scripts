@@ -3,6 +3,7 @@ import os
 from pathlib import Path
 import sys
 import runpy
+import traceback
 
 import pyblish.api
 import pyblish.util
@@ -71,7 +72,13 @@ def main():
 
     for script in pre_workfile_scripts:
         print(f"Running pre-workfile script: {script}")
-        run_path(script)
+        try:
+            run_path(script)
+        except Exception as exc:
+            raise RuntimeError(
+                f"Pre-workfile script failed: {script!r}\n"
+                f"{traceback.format_exc()}"
+            ) from exc
         if is_success_shutdown():
             return
 
@@ -89,8 +96,17 @@ def main():
             should_open_workfile = current_workfile != filepath
 
     if should_open_workfile:
-        print(f"Opening workfile: {filepath}")
-        host.open_file(filepath)
+        if not os.path.exists(filepath):
+            # Workfile does not exist yet (e.g. first build from empty scene).
+            # Keep the currently open scene (e.g. Harmony's temp.zip) so the
+            # publish flow can create it from scratch via pre-publish scripts.
+            print(
+                f"Workfile path does not exist on disk: {filepath!r}."
+                " Skipping open; continuing with current scene."
+            )
+        else:
+            print(f"Opening workfile: {filepath}")
+            host.open_file(filepath)
     else:
         print(f"Workfile already open: {filepath}")
 
@@ -100,7 +116,13 @@ def main():
 
     for script in pre_publish_scripts:
         print(f"Running pre-publish script: {script}")
-        run_path(script)
+        try:
+            run_path(script)
+        except Exception as exc:
+            raise RuntimeError(
+                f"Pre-publish script failed: {script!r}\n"
+                f"{traceback.format_exc()}"
+            ) from exc
         if is_success_shutdown():
             return
 
@@ -119,7 +141,13 @@ def main():
 
     for script in post_publish_scripts:
         print(f"Running post-publish script: {script}")
-        run_path(script)
+        try:
+            run_path(script)
+        except Exception as exc:
+            raise RuntimeError(
+                f"Post-publish script failed: {script!r}\n"
+                f"{traceback.format_exc()}"
+            ) from exc
         if is_success_shutdown():
             return
 
